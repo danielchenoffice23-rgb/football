@@ -1476,7 +1476,11 @@ function showDPlays(){const g=G,el=$('plays');el.classList.remove('hide');el.cla
   const base=(g.cpuPage||0)*PG;let h=`<div class="hd">🛡️ GUESS THEIR PLAY</div>`;
   for(let i=0;i<PG&&base+i<PLAYS.length;i++)h+=playCard(PLAYS[base+i],base+i,i+1);
   el.innerHTML=h;
-  el.querySelectorAll('.pc').forEach(c=>{drawDiagram(c.querySelector('canvas'),PLAYS[+c.dataset.p],-1);c.onclick=e=>{e.stopPropagation();guessPlay(PLAYS[+c.dataset.p]);};});}
+  el.querySelectorAll('.pc').forEach(c=>{drawDiagram(c.querySelector('canvas'),PLAYS[+c.dataset.p],-1);c.onclick=e=>{e.stopPropagation();guessPlay(PLAYS[+c.dataset.p]);};});
+  const sw=btns().find(b=>b.id==='sw'),cr=cv.getBoundingClientRect();
+  if(sw&&[...el.querySelectorAll('.pc')].some(c=>{const r=c.getBoundingClientRect();return sw.x+cr.left>r.left-sw.r&&sw.x+cr.left<r.right+sw.r&&sw.y+cr.top>r.top-sw.r&&sw.y+cr.top<r.bottom+sw.r;})){
+    el.insertAdjacentHTML('beforeend','<div class="wide"><button data-s="sw">SWITCH PLAYER ⟳</button></div>');
+    el.querySelector('[data-s="sw"]').onclick=e=>{e.stopPropagation();press('sw');};}}
 function guessPlay(p){const g=G;if(!g||!g.dWait||g.phase!=='pre')return;g.guess=p;g.read=p===g.cpuPlay?2:p.t===g.cpuPlay.t?1:0;g.dWait=false;g.preT=.75;hidePlays();
   say(p.n.toUpperCase()+'?','#9fd3ff',.8);tone(500,.06,'square',.04);}
 
@@ -1529,15 +1533,17 @@ function press(id){const g=G;if(!g)return;
 
 /* ---- touch and keyboard ---- */
 function ptr(e){const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};}
-let btnFx={id:null,t:0};
+let btnFx={id:null,t:0},tapRec=null;
 function onDown(e){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();}catch(_){}
   const {x,y}=ptr(e);if(state!=='play'||!G)return;const g=G;
   if(Math.hypot(x-28,y-(H-28))<24){setMic(!micOn);return;}
   for(const b of btns())if(Math.hypot(x-b.x,y-b.y)<b.r+10){if(b.id==='tb'){turboPid=e.pointerId;return;}btnFx={id:b.id,t:.12};press(b.id);return;}
-  if(g.phase==='live'&&g.poss===0&&canThrow()){for(const p of g.recs){const s=w2s(p.x,p.y);if(Math.abs(x-s.x)<32&&y>s.y-96*S&&y<s.y+20){throwTo(p);return;}}}
-  if(joy.id===null)joy={id:e.pointerId,ox:x,oy:y,dx:0,dy:0};}
-function onMove(e){if(e.pointerId!==joy.id)return;const {x,y}=ptr(e);joy.dx=x-joy.ox;joy.dy=y-joy.oy;}
-function onUp(e){if(e.pointerId===joy.id)joy.id=null;if(e.pointerId===turboPid)turboPid=null;}
+  let rec=null;if(g.phase==='live'&&g.poss===0&&canThrow()){for(const p of g.recs){const s=w2s(p.x,p.y);if(Math.abs(x-s.x)<32&&y>s.y-96*S&&y<s.y+20){rec=p;break;}}}
+  if(joy.id!==null){if(rec)throwTo(rec);return;}                       // thumb already steering: a second finger on a receiver throws at once
+  joy={id:e.pointerId,ox:x,oy:y,dx:0,dy:0};tapRec=rec?{p:rec,id:e.pointerId,t:performance.now()}:null;}   // first finger: a quick tap on a receiver throws, a drag steers
+function onMove(e){if(e.pointerId!==joy.id)return;const {x,y}=ptr(e);joy.dx=x-joy.ox;joy.dy=y-joy.oy;if(tapRec&&Math.hypot(joy.dx,joy.dy)>22)tapRec=null;}
+function onUp(e){if(tapRec&&e.pointerId===tapRec.id){const t=tapRec,g=G;tapRec=null;if(e.type!=='pointercancel'&&performance.now()-t.t<450&&state==='play'&&g&&g.phase==='live'&&g.poss===0&&canThrow()&&g.recs.includes(t.p))throwTo(t.p);}
+  if(e.pointerId===joy.id)joy.id=null;if(e.pointerId===turboPid)turboPid=null;}
 function onKeyDown(e){const k=e.key;if(k.startsWith('Arrow')||k===' '||k==='Tab')e.preventDefault();if(state!=='play'||!G||e.repeat)return;const g=G;
   if(k==='m'||k==='M'){setMic(!micOn);return;}
   if(g.phase==='pre'&&!$('plays').classList.contains('hide')){const cards=[...document.querySelectorAll('#plays .pc')];
@@ -1571,7 +1577,7 @@ function update(dt){const g=G;if(g.msgT>0)g.msgT-=dt;if(g.callT>0)g.callT-=dt;if
   if(g.phase==='kpre'||g.phase==='kair'){updKick(dt);return;}
   if(g.phase==='patc'){if(g.patTeam===1){g.preT-=dt;if(g.preT<=0){g.cpuPAT==='kick'?setupFG():setupTwo();}}return;}
   if(g.phase==='fgpre'||g.phase==='fgair'){updFG(dt);return;}
-  if(g.phase==='pre'){g.camX+=(g.players[0].x+g.dir*60-g.camX)*Math.min(1,dt*3);if(g.poss===1&&!g.dWait){g.preT-=dt;if(g.preT<=0){if(g.cpu4==='fg')setupFG({team:1,spot:g.los-g.dir*7*YD,los:g.los});else if(g.cpu4==='punt')setupKickoff(1,true);else snap(g.cpuPlay);}}return;}
+  if(g.phase==='pre'){g.camX+=(g.players[0].x+g.dir*Math.max(60,(W/SX)*.2)-g.camX)*Math.min(1,dt*3);if(g.poss===1&&!g.dWait){g.preT-=dt;if(g.preT<=0){if(g.cpu4==='fg')setupFG({team:1,spot:g.los-g.dir*7*YD,los:g.los});else if(g.cpu4==='punt')setupKickoff(1,true);else snap(g.cpuPlay);}}return;}
   if(g.phase==='dead'){g.deadT-=dt;if(g.runClock&&g.clock>0)g.clock-=dt;if(g.deadT<=0){g.runClock=false;nextPlay();}return;}
   g.t+=dt;g.clock-=dt;if(aim)aim=null;g.runClock=false;
   if(g.fumble&&updFumble(dt))return;
@@ -1698,8 +1704,19 @@ function update(dt){const g=G;if(g.msgT>0)g.msgT-=dt;if(g.callT>0)g.callT-=dt;if
       bringDown(c,q,userQ&&q.boost>0);return;}}
   }
   // camera
-  const lead=c?Math.max(-70,Math.min(70,c.vx*.3)):0;
-  const fx=c?c.x+lead:g.fumble?g.fumble.x:g.ball?g.ball.x0+(g.ball.tx-g.ball.x0)*(g.ball.t/g.ball.T):qb.x;g.camX+=(fx-g.camX)*Math.min(1,dt*4);
+  // the camera looks ahead of the ball so you can see where the play is going
+  const vw=W/SX;let lead=0;                                     // vw = how much field fits across the screen
+  if(c){
+    if(g.grap)lead=g.leadT||0;                                  // locked up in a tackle: hold the view still
+    else if(!g.turnover&&!g.kickRet&&(c.x-g.los)*dir<4)lead=dir*vw*(c===qb&&c.role==='QB'&&!g.qbRun&&!g.runPlay?.27:.2);   // ball still behind the line: show what is in front (more on a pass, to see the receivers)
+    else lead=Math.max(-vw*.2,Math.min(vw*.2,c.vx*.8));         // in the open field: lead the runner the way he is going
+    g.leadT=lead;}
+  let fx;
+  if(c)fx=c.x+lead;
+  else if(g.fumble)fx=g.fumble.x;
+  else if(g.ball){const bl=g.ball;if(bl.cam0===undefined)bl.cam0=g.camX;fx=bl.cam0+(bl.tx+dir*vw*.2-bl.cam0)*Math.min(1,bl.t/bl.T);}   // pass in the air: glide from where we were to where it will be caught
+  else fx=qb.x;
+  g.camX+=(fx-g.camX)*Math.min(1,dt*4);
 }
 
 function endPlay(kind){const g=G;g.phase='dead';g.deadT=1.3;whistle();aim=null;g.grap=null;g.pitch=null;const dir=g.dir,c=g.carrier;
